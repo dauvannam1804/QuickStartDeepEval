@@ -5,6 +5,7 @@ import pytest
 from pathlib import Path
 from deepeval import assert_test
 from deepeval.metrics import GEval
+from deepeval.metrics.g_eval.utils import Rubric
 from deepeval.test_case import LLMTestCase, SingleTurnParams
 
 # 1. Tự động load file cấu hình môi trường .env hoặc .env.local nếu có
@@ -50,12 +51,38 @@ class MarkdownFaithfulnessGEval(GEval):
         ])
         verbose_mode = kwargs.pop("verbose_mode", True)
 
+        # Define default rubric matching the markdown specifications
+        default_rubric = [
+            Rubric(
+                score_range=(9, 10),
+                expected_outcome="Score 1.0: 0 major, 0 minor. Mọi factual claim cần verify đều có trong processed reference và không mâu thuẫn."
+            ),
+            Rubric(
+                score_range=(7, 8),
+                expected_outcome="Score 0.75: 0 major, có minor/reference gap (unknown_unverified, freshness_skipped_unknown hoặc 1-2 minor phụ không làm đổi quyết định)."
+            ),
+            Rubric(
+                score_range=(5, 6),
+                expected_outcome="Score 0.5: 1 major, 0 blocker. Một claim quan trọng sai/unsupported-against-reference nhưng không đảo kết luận chính."
+            ),
+            Rubric(
+                score_range=(2, 4),
+                expected_outcome="Score 0.25: 2-3 major, hoặc 1 blocker nhưng vẫn còn một phần quan trọng grounded."
+            ),
+            Rubric(
+                score_range=(0, 1),
+                expected_outcome="Score 0.0: Không còn nội dung quan trọng grounded, hoặc nhiều lỗi critical/blocker (2+ blocker, 4+ major)."
+            )
+        ]
+        rubric = kwargs.pop("rubric", default_rubric)
+
         # Khởi tạo GEval cha
         super().__init__(
             name=name,
             criteria=criteria,
             evaluation_steps=evaluation_steps,
             evaluation_params=evaluation_params,
+            rubric=rubric,
             threshold=threshold,
             model=model,
             verbose_mode=verbose_mode,
@@ -137,7 +164,12 @@ class MarkdownFaithfulnessGEval(GEval):
                 Your JSON response must strictly follow this format:
                 {{
                     "score": <float, between 0.0 and 1.0, strictly matching the score rubric and capping rules>,
-                    "reason": "<A detailed text summary of your reasoning in Vietnamese>",
+                    "reason": "<Một báo cáo đánh giá chi tiết từng bước bằng tiếng Việt theo đúng 9 bước trong quy trình đánh giá (Evaluation Procedure) của file markdown. Báo cáo phải bao gồm:
+1. Danh sách các câu factual claims tìm thấy trong actual_output.
+2. Đánh dấu mức độ quan trọng (criticality) của từng claim.
+3. Đối chiếu và dán nhãn verdict cho từng claim dựa trên reference ledger.
+4. Đếm số lượng passed_checks, minor_deductions, major_deductions.
+5. Giải thích lý do áp dụng Score Rubric và Cap Rules cụ thể để ra điểm số cuối cùng.>",
                     "claims": [
                         {{
                             "claim": "atomic factual claim",
