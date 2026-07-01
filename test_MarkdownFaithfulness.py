@@ -38,22 +38,34 @@ class MarkdownFaithfulnessGEval(GEval):
         # Tách các bước đánh giá từ phần "## Evaluation Procedure" của file markdown
         self.extracted_steps = self._extract_evaluation_steps(self.markdown_content)
 
+        # Tránh lỗi TypeError: got multiple values for keyword argument
+        # bằng cách pop các đối số mà chúng ta tự định nghĩa/ghi đè.
+        name = kwargs.pop("name", "Faithfulness_Markdown")
+        criteria = kwargs.pop("criteria", self.markdown_content)
+        evaluation_steps = kwargs.pop("evaluation_steps", self.extracted_steps)
+        evaluation_params = kwargs.pop("evaluation_params", [
+            SingleTurnParams.INPUT,
+            SingleTurnParams.ACTUAL_OUTPUT,
+            SingleTurnParams.RETRIEVAL_CONTEXT,
+        ])
+        verbose_mode = kwargs.pop("verbose_mode", True)
+
         # Khởi tạo GEval cha
         super().__init__(
-            name="Faithfulness_Markdown",
-            criteria=self.markdown_content,
-            evaluation_steps=self.extracted_steps,
-            evaluation_params=[
-                SingleTurnParams.INPUT,
-                SingleTurnParams.ACTUAL_OUTPUT,
-                SingleTurnParams.RETRIEVAL_CONTEXT,
-            ],
+            name=name,
+            criteria=criteria,
+            evaluation_steps=evaluation_steps,
+            evaluation_params=evaluation_params,
             threshold=threshold,
             model=model,
-            verbose_mode=True,
+            verbose_mode=verbose_mode,
             *args,
             **kwargs
         )
+        
+        # Override the score range to be [0.0, 1.0] so that deepeval doesn't scale down our score
+        self.score_range = [0.0, 1.0]
+        self.score_range_span = 1.0
         
         # Biến lưu trữ kết quả JSON chi tiết sau khi chạy đánh giá
         self.last_json_data = None
@@ -158,6 +170,22 @@ class MarkdownFaithfulnessGEval(GEval):
             strict=strict,
             **kwargs,
         )
+
+    def _evaluate(self, test_case: LLMTestCase, multimodal: bool, _additional_context: str = None):
+        """Bảo lưu điểm số thực tế từ LLM thay vì bị chia cho 10 do bug tính logprob của deepeval"""
+        super()._evaluate(test_case, multimodal, _additional_context)
+        if self.last_json_data and "score" in self.last_json_data:
+            self.score = self.last_json_data["score"]
+            self.reason = self.last_json_data.get("reason", self.reason)
+        return self.score, self.reason
+
+    async def a_evaluate(self, test_case: LLMTestCase, multimodal: bool, _additional_context: str = None):
+        """Bảo lưu điểm số thực tế từ LLM trong chế độ chạy bất đồng bộ (deepeval test run)"""
+        await super().a_evaluate(test_case, multimodal, _additional_context)
+        if self.last_json_data and "score" in self.last_json_data:
+            self.score = self.last_json_data["score"]
+            self.reason = self.last_json_data.get("reason", self.reason)
+        return self.score, self.reason
 
 
 # 3. Khởi tạo metric dựa trên file faithfullness_metric.md
